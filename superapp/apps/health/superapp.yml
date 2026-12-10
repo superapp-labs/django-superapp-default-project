@@ -1,0 +1,3 @@
+# Who owns this app's migrations (read by django_superapp update, add-app, contribute).
+# shipped: the only model is the unmanaged one that holds the page's permission; the app ships its migration.
+migrations: shipped

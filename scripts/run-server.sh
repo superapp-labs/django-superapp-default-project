@@ -3,9 +3,9 @@ set -e;
 
 # Check the DEBUG environment variable
 if [ "$DEBUG" = "true" ] || [ "$DEBUG" = "1" ] || [ "$DEBUG" = "t" ]; then
-  python manage.py migrate
-  python manage.py collectstatic --noinput
-  python manage.py runserver 0.0.0.0:8080
+  # Polling file watcher: inotify events do not reach containers through Docker bind mounts on macOS.
+  export WATCHFILES_FORCE_POLLING=true
+  uvicorn superapp.asgi:application --host 0.0.0.0 --port 8080 --reload --reload-dir /app/superapp
 else
-  gunicorn --bind :8080 --workers 2 superapp.wsgi
+  uvicorn superapp.asgi:application --host 0.0.0.0 --port 8080 --workers "${WEB_CONCURRENCY:-2}"
 fi

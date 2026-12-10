@@ -1,6 +1,7 @@
 services:
   postgres:
-    image: timescale/timescaledb-ha:pg16
+    # Pinned by tag and digest, like every image here, so make security-scan scans what runs. Bump both together.
+    image: timescale/timescaledb-ha:pg16.16-ts2.32.2@sha256:11891b8b4e3b22cbdbeb1a2ae925e929f94015f6b13a059ca46292dc0bddaf56
     restart: unless-stopped
     shm_size: 2gb
     volumes:
@@ -8,7 +9,9 @@ services:
     env_file:
       - .env
     ports:
-      - "5432:5432"
+      # Loopback only: containers reach each other over the compose network. A port published on 0.0.0.0
+      # bypasses the host firewall (Docker writes its own iptables rules) and is open to the internet.
+      - "127.0.0.1:5432:5432"
     healthcheck:
       test: [ "CMD", "pg_isready", "-q", "-d", "postgres", "-U", "postgres" ]
       timeout: 45s
@@ -20,29 +23,106 @@ services:
         max-file: "5"   # number of files or file count
         max-size: "100m" # file size
   redis:
-    image: redis:7.2-alpine
+    image: redis:7.2.17-alpine3.22@sha256:2f66de68111e64c3927859f158f8e666066dae2b97d9f82770a6f37a5aa1c335
     restart: unless-stopped
     ports:
-      - "6379:6379"
+      - "127.0.0.1:6379:6379"
     environment:
       REDIS_PASSWORD: ${REDIS_PASSWORD}
     volumes:
       - redis:/data
-    command: redis-server --requirepass ${REDIS_PASSWORD}
+    command: redis-server --requirepass ${REDIS_PASSWORD} --appendonly yes --appendfsync everysec
   web:
     build:
       context: .
       dockerfile: Dockerfile
     restart: unless-stopped
     command: bash -c "./scripts/run-server.sh"
+    # Healthy, not just started: `make start-docker` migrates in a `run` of this service, which starts these first, and
+    # a fresh postgres volume takes a while to initialize (the migration failed with "connection refused"). redis
+    # backs the cache, so it is up for the migration too.
     depends_on:
-      - "postgres"
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_started
     ports:
-      - "8080:8080"
+      # Loopback by default: put a reverse proxy or tunnel in front. Set WEB_BIND_ADDRESS=0.0.0.0 only on a
+      # machine that is not reachable from the internet. An exposed port let one remote host park thousands of
+      # idle connections and exhaust the server's file descriptors (502s).
+      - "${WEB_BIND_ADDRESS:-127.0.0.1}:8080:8080"
+    ulimits:
+      nofile:
+        soft: 65536
+        hard: 65536
+    # /readyz: unhealthy when a critical health check fails (health app) or the server hangs; any other answer counts.
+    # Visibility only: Docker does not restart unhealthy containers, so the probe never cuts long-running requests.
+    healthcheck:
+      test: ["CMD", "python", "scripts/healthcheck.py", "web"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
     volumes:
       - .:/app
     env_file:
       - .env
+  worker:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    # Celery needs the tasks app (superapp/apps/tasks); `make start-docker` enables this profile when it is installed.
+    profiles:
+      - workers
+    command: ./scripts/run-worker.sh
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_started
+    volumes:
+      - .:/app
+    env_file:
+      - .env
+    healthcheck:
+      test: ["CMD", "python", "scripts/healthcheck.py", "worker"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+    logging:
+      driver: "json-file"
+      options:
+        max-file: "5"
+        max-size: "100m"
+  priority-worker:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    # Celery needs the tasks app (superapp/apps/tasks); `make start-docker` enables this profile when it is installed.
+    profiles:
+      - workers
+    command: ./scripts/run-priority-worker.sh
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_started
+    volumes:
+      - .:/app
+    env_file:
+      - .env
+    healthcheck:
+      test: ["CMD", "python", "scripts/healthcheck.py", "worker"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+    logging:
+      driver: "json-file"
+      options:
+        max-file: "5"
+        max-size: "100m"
 volumes:
   db_data:
   redis:

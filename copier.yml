@@ -1,4 +1,36 @@
 _answers_relpath: ".copier-answers.yml"
+# The project owns its lock after the first copy: make lock regenerates it for the project's own set of apps.
+# The project's changelog index lists the project's own versions (its release workflow rewrites the table).
+_skip_if_exists:
+  - requirements.lock
+  - CHANGELOG.md
+# Setting _exclude replaces copier's own defaults, so they are listed here again.
 _exclude:
+  # The template's own changelog: django_superapp update reads it from the template. Projects get a fresh index from
+  # CHANGELOG.md.jinja (copier skips a file that has a .jinja sibling, so the template's CHANGELOG.md is never copied)
+  # and the empty changelog/unreleased/ folder.
+  - changelog/v*.md
+  - changelog/unreleased/*.md
+  - copier.yml
+  - copier.yaml
+  - "~*"
+  - "*.py[co]"
+  - __pycache__
+  - .git
   - .github
-  - ".git"
+  # Projects get the release workflow (changelog and release from the commit messages on every merge to main) and the
+  # commit message check. copier update does not add on_push.yml to existing projects (it was in older versions,
+  # excluded): see Upgrade notes.
+  - "!.github/workflows/on_push.yml"
+  - "!.github/workflows/commit-lint.yml"
+  - .DS_Store
+  - .idea
+  - .ruff_cache
+  - venv
+  # The template's README and its screenshots describe the template; projects write their own README.
+  - /README.md
+  - docs/screenshots
+  # The health app (superapp/apps/health) comes with a new project, copied from its own component repository. From then
+  # on it is that component's: `django_superapp update superapp/apps/health` updates it, and a project update neither
+  # changes it nor puts it back after the project removed it.
+  - "{% if _copier_operation == 'update' %}superapp/apps/health{% endif %}"

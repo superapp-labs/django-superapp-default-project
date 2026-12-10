@@ -1,0 +1,37 @@
+#!/bin/bash
+# Git commit-msg hook: the subject follows Conventional Commits, because the changelog and release notes are generated
+# from commit messages (same rule as .github/workflows/commit-lint.yml). Installed by `make hooks`.
+#
+#   type(scope)!: summary   types: feat fix perf refactor deps security deprecate remove docs chore ci test style
+#                                  build revert; (scope) and ! (breaking) are optional; summary up to 100 characters
+#   Upgrade-note: <what a project must do by hand after updating>     (trailer, one per manual step)
+#   BREAKING CHANGE: <what breaks>                                     (trailer, or ! after the type)
+set -uo pipefail
+
+# The subject: the first line that is not a comment (git strips comment lines after this hook runs).
+subject=$(grep -v '^#' "$1" | sed -n '/[^[:space:]]/{p;q;}')
+
+# Merge subjects pass (the PR check skips them too), and so do autosquash markers, which a rebase removes.
+case "$subject" in
+  "Merge "* | "fixup! "* | "squash! "* | "amend! "*) exit 0 ;;
+esac
+
+types="feat|fix|perf|refactor|deps|security|deprecate|remove|docs|chore|ci|test|style|build|revert"
+if printf '%s\n' "$subject" | grep -Eq "^(${types})(\([A-Za-z0-9_./-]+\))?!?: [^[:space:]].{0,99}$"; then
+  exit 0
+fi
+
+cat >&2 <<MSG
+Commit refused: the subject does not follow Conventional Commits, which the changelog is generated from.
+
+  yours:    ${subject}
+  format:   type(scope)!: summary        e.g.  feat(admin): secret fields render masked
+                                               fix: chained foreign key validation
+  types:    ${types//|/ }
+            (scope) and ! (breaking) are optional; summary up to 100 characters.
+
+Add a line "Upgrade-note: <manual step>" for every step a project must do after updating, and
+"BREAKING CHANGE: <what breaks>" when it breaks something. Your message is in .git/COMMIT_EDITMSG:
+git commit -e -F "\$(git rev-parse --git-path COMMIT_EDITMSG)"
+MSG
+exit 1

@@ -14,18 +14,17 @@ Including another URLconf
     1. Import the include() function: from django.urls import include, path
     2. Add a URL to urlpatterns:  path('blog/', include('blog.urls'))
 """
+
 from django.conf import settings
 from django.conf.urls.static import static
-from django_superapp.urls import extend_with_superapp_urlpatterns
 from django.urls import include, path
+from django_superapp.urls import extend_with_superapp_urlpatterns
 
 urlpatterns = [
     path("__debug__/", include("debug_toolbar.urls")),
 ] + static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT)
 
 
-from . import apps as superapp_apps
-extend_with_superapp_urlpatterns(
-    main_urlpatterns=urlpatterns,
-    superapp_apps=superapp_apps
-)
+from . import apps as superapp_apps  # noqa: E402
+
+extend_with_superapp_urlpatterns(main_urlpatterns=urlpatterns, superapp_apps=superapp_apps)

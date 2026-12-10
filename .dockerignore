@@ -1,2 +1,71 @@
-venv
+# Virtual environments
+venv/
+.venv/
+env/
+ENV/
+
+# Environment files
 .env*
+!.env.example
+!.env.local.example
+
+# Media and backups
+media/
+backups/
+
+# Python artifacts
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+*.egg-info/
+*.egg
+dist/
+build/
+wheels/
+.Python
+
+# Testing and coverage
+htmlcov/
+.tox/
+.nox/
+.coverage
+.coverage.*
+.pytest_cache/
+.hypothesis/
+coverage.xml
+nosetests.xml
+
+# IDE
+.idea/
+*.iml
+*.ipr
+*.iws
+.vscode/
+
+# Git
+.git/
+.gitignore
+
+# Linting and type checking
+.ruff_cache/
+.mypy_cache/
+.dmypy.json
+.pytype/
+.pyre/
+
+# Database
+db.sqlite3
+db.sqlite3-journal
+
+# Static files (collected)
+superapp/staticfiles/
+
+# Security scan reports (make security-scan)
+.security-scan/
+
+# Misc
+*.log
+.cache/
+.DS_Store
+Thumbs.db

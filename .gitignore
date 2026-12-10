@@ -358,6 +358,31 @@ pyrightconfig.json
 .env*
 !.env.example
 !.env.local.example
+# copier update writes rejected hunks to <file>.rej and only reports the conflict when git shows the .rej file
+!*.rej
 superapp_fork
 superapp/staticfiles
 !.aider.conf.yml
+
+# Local backup archives (anchored: superapp/apps/backups is source code)
+/backups/
+
+# Application data (never commit)
+*.sqlite3
+*.sqlite3-journal
+
+# Python multiprocessing temp dirs / FUSE leftovers
+pymp-*/
+.fuse_hidden*
+
+# make security-scan reports and the last-run stamp
+.security-scan/
+
+# Downloaded best practices (django_superapp docs); refreshed at every agent session start
+.superapp/
+# Coding agent tooling: only the shared settings (session-start hook) are part of the project
+.claude/*
+!.claude/settings.json
+
+# The admin theme's stylesheet built for this project's templates (make ui-css, Dockerfile ui-assets stage)
+superapp/static/admin_portal/theme/

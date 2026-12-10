@@ -1,0 +1,116 @@
+# Accepted risks for `make security-scan` (trivy's YAML ignore file).
+#
+# Add an entry only when a CRITICAL/HIGH finding cannot be fixed by upgrading. Every entry needs:
+#   id          the CVE (or secret rule) id
+#   statement   why the risk is acceptable here (the scan summary prints it)
+#   expired_at  a date, at most a few months out: the finding comes back on that day and is checked again
+# and should be as narrow as possible: `purls` (one package version) or `paths` (one file in the image).
+# Format: https://trivy.dev/latest/docs/configuration/filtering/#trivyignoreyaml
+
+vulnerabilities:
+  # pip (latest, 26.3) vendors pkg_resources from setuptools 70.3.0, and its bundled SBOM makes trivy report
+  # setuptools 70.3.0. The CVE is in setuptools.package_index (easy_install downloads), which pip does not vendor.
+  - id: CVE-2025-47273
+    purls:
+      - "pkg:pypi/setuptools@70.3.0"
+    statement: "pip's vendored pkg_resources only; the vulnerable setuptools.package_index is not shipped"
+    expired_at: 2027-03-01
+
+  # redis:7.2.17-alpine3.22 (and every redis Alpine image on 2026-12-02, 8.12 included) ships OpenSSL 3.5.9-r0 and
+  # BusyBox 1.37.0-r20; Alpine has the fixes (OpenSSL 3.5.10-r0, BusyBox r21 on 3.22 / r31 on 3.23) but the redis images
+  # are not rebuilt yet. Redis here runs without TLS, and the container runs only redis-server: BusyBox is the image's
+  # shell and ssl_client is unused. The r20 purls exist only in the redis image. Short expiry: bump the redis tag and
+  # digest once a rebuilt image exists, then delete these three entries.
+  - id: CVE-2026-107494
+    purls: ["pkg:apk/alpine/libssl3@3.5.9-r0", "pkg:apk/alpine/libcrypto3@3.5.9-r0"]
+    statement: "Alpine OpenSSL in the redis image, fixed upstream, image not rebuilt yet; redis runs without TLS"
+    expired_at: 2027-01-15
+  - id: CVE-2026-124709
+    purls: ["pkg:apk/alpine/libssl3@3.5.9-r0", "pkg:apk/alpine/libcrypto3@3.5.9-r0"]
+    statement: "Alpine OpenSSL in the redis image, fixed upstream, image not rebuilt yet; redis runs without TLS"
+    expired_at: 2027-01-15
+  - id: CVE-2026-140044
+    purls:
+      - "pkg:apk/alpine/busybox@1.37.0-r20"
+      - "pkg:apk/alpine/busybox-binsh@1.37.0-r20"
+      - "pkg:apk/alpine/ssl_client@1.37.0-r20"
+    statement: "BusyBox, the redis image's shell; redis runs only redis-server. Fixed in Alpine r21, image not rebuilt yet"
+    expired_at: 2027-01-15
+
+  # timescale/timescaledb-ha:pg16.16-ts2.32.2 (Ubuntu 22.04; newest build 2026-12-08) ships glibc 2.35-0ubuntu3.18.
+  # Ubuntu published the fix (3.19) on 2026-12-09; the image is not rebuilt yet. Postgres is reachable only on the
+  # compose network. Short expiry: bump the timescaledb-ha tag and digest once a rebuilt image exists, then delete this.
+  - id: CVE-2026-136270
+    purls:
+      - "pkg:deb/ubuntu/libc6@2.35-0ubuntu3.18"
+      - "pkg:deb/ubuntu/libc-bin@2.35-0ubuntu3.18"
+      - "pkg:deb/ubuntu/locales@2.35-0ubuntu3.18"
+    statement: "Ubuntu glibc in the timescaledb-ha image, fixed upstream on 2026-12-09, image not rebuilt yet"
+    expired_at: 2027-01-15
+
+  # timescale/timescaledb-ha:pg16.16-ts2.32.2 bundles two Prometheus exporters built with an old Go toolchain and
+  # old golang.org/x modules (47 CVE ids with fixes, Go stdlib, x/crypto, x/net, ...). docker-compose.yml starts
+  # only postgres, never the exporters. Re-check with each new timescaledb-ha release; delete what it fixes.
+  - id: _anchors  # holds the shared values below; matches nothing
+    paths: &timescale_exporters
+      - "usr/bin/pgbackrest_exporter"
+      - "usr/local/bin/pgbouncer_exporter"
+    statement: &timescale_exporters_why "Go exporters bundled in timescaledb-ha; this compose file never starts them"
+    expired_at: 2027-03-01
+  - {id: CVE-2024-34156, paths: *timescale_exporters, statement: *timescale_exporters_why, expired_at: 2027-03-01}
+  - {id: CVE-2024-45337, paths: *timescale_exporters, statement: *timescale_exporters_why, expired_at: 2027-03-01}
+  - {id: CVE-2024-45338, paths: *timescale_exporters, statement: *timescale_exporters_why, expired_at: 2027-03-01}
+  - {id: CVE-2025-22868, paths: *timescale_exporters, statement: *timescale_exporters_why, expired_at: 2027-03-01}
+  - {id: CVE-2025-22869, paths: *timescale_exporters, statement: *timescale_exporters_why, expired_at: 2027-03-01}
+  - {id: CVE-2025-47913, paths: *timescale_exporters, statement: *timescale_exporters_why, expired_at: 2027-03-01}
+  - {id: CVE-2025-61726, paths: *timescale_exporters, statement: *timescale_exporters_why, expired_at: 2027-03-01}
+  - {id: CVE-2025-61729, paths: *timescale_exporters, statement: *timescale_exporters_why, expired_at: 2027-03-01}
+  - {id: CVE-2025-68121, paths: *timescale_exporters, statement: *timescale_exporters_why, expired_at: 2027-03-01}
+  - {id: CVE-2026-111943, paths: *timescale_exporters, statement: *timescale_exporters_why, expired_at: 2027-03-01}
+  - {id: CVE-2026-25679, paths: *timescale_exporters, statement: *timescale_exporters_why, expired_at: 2027-03-01}
+  - {id: CVE-2026-25681, paths: *timescale_exporters, statement: *timescale_exporters_why, expired_at: 2027-03-01}
+  - {id: CVE-2026-27136, paths: *timescale_exporters, statement: *timescale_exporters_why, expired_at: 2027-03-01}
+  - {id: CVE-2026-27145, paths: *timescale_exporters, statement: *timescale_exporters_why, expired_at: 2027-03-01}
+  - {id: CVE-2026-32280, paths: *timescale_exporters, statement: *timescale_exporters_why, expired_at: 2027-03-01}
+  - {id: CVE-2026-32281, paths: *timescale_exporters, statement: *timescale_exporters_why, expired_at: 2027-03-01}
+  - {id: CVE-2026-32283, paths: *timescale_exporters, statement: *timescale_exporters_why, expired_at: 2027-03-01}
+  - {id: CVE-2026-33811, paths: *timescale_exporters, statement: *timescale_exporters_why, expired_at: 2027-03-01}
+  - {id: CVE-2026-33814, paths: *timescale_exporters, statement: *timescale_exporters_why, expired_at: 2027-03-01}
+  - {id: CVE-2026-33818, paths: *timescale_exporters, statement: *timescale_exporters_why, expired_at: 2027-03-01}
+  - {id: CVE-2026-39820, paths: *timescale_exporters, statement: *timescale_exporters_why, expired_at: 2027-03-01}
+  - {id: CVE-2026-39821, paths: *timescale_exporters, statement: *timescale_exporters_why, expired_at: 2027-03-01}
+  - {id: CVE-2026-39822, paths: *timescale_exporters, statement: *timescale_exporters_why, expired_at: 2027-03-01}
+  - {id: CVE-2026-39828, paths: *timescale_exporters, statement: *timescale_exporters_why, expired_at: 2027-03-01}
+  - {id: CVE-2026-39829, paths: *timescale_exporters, statement: *timescale_exporters_why, expired_at: 2027-03-01}
+  - {id: CVE-2026-39830, paths: *timescale_exporters, statement: *timescale_exporters_why, expired_at: 2027-03-01}
+  - {id: CVE-2026-39831, paths: *timescale_exporters, statement: *timescale_exporters_why, expired_at: 2027-03-01}
+  - {id: CVE-2026-39832, paths: *timescale_exporters, statement: *timescale_exporters_why, expired_at: 2027-03-01}
+  - {id: CVE-2026-39835, paths: *timescale_exporters, statement: *timescale_exporters_why, expired_at: 2027-03-01}
+  - {id: CVE-2026-39836, paths: *timescale_exporters, statement: *timescale_exporters_why, expired_at: 2027-03-01}
+  - {id: CVE-2026-42499, paths: *timescale_exporters, statement: *timescale_exporters_why, expired_at: 2027-03-01}
+  - {id: CVE-2026-42504, paths: *timescale_exporters, statement: *timescale_exporters_why, expired_at: 2027-03-01}
+  - {id: CVE-2026-42508, paths: *timescale_exporters, statement: *timescale_exporters_why, expired_at: 2027-03-01}
+  - {id: CVE-2026-46597, paths: *timescale_exporters, statement: *timescale_exporters_why, expired_at: 2027-03-01}
+  - {id: CVE-2026-46600, paths: *timescale_exporters, statement: *timescale_exporters_why, expired_at: 2027-03-01}
+  - {id: CVE-2026-56851, paths: *timescale_exporters, statement: *timescale_exporters_why, expired_at: 2027-03-01}
+  - {id: CVE-2026-56852, paths: *timescale_exporters, statement: *timescale_exporters_why, expired_at: 2027-03-01}
+  - {id: CVE-2026-56853, paths: *timescale_exporters, statement: *timescale_exporters_why, expired_at: 2027-03-01}
+  - {id: CVE-2026-56854, paths: *timescale_exporters, statement: *timescale_exporters_why, expired_at: 2027-03-01}
+  - {id: CVE-2026-56858, paths: *timescale_exporters, statement: *timescale_exporters_why, expired_at: 2027-03-01}
+  - {id: CVE-2026-56859, paths: *timescale_exporters, statement: *timescale_exporters_why, expired_at: 2027-03-01}
+  - {id: CVE-2026-56860, paths: *timescale_exporters, statement: *timescale_exporters_why, expired_at: 2027-03-01}
+  - {id: CVE-2026-56862, paths: *timescale_exporters, statement: *timescale_exporters_why, expired_at: 2027-03-01}
+  - {id: CVE-2026-78661, paths: *timescale_exporters, statement: *timescale_exporters_why, expired_at: 2027-03-01}
+  - {id: CVE-2026-78667, paths: *timescale_exporters, statement: *timescale_exporters_why, expired_at: 2027-03-01}
+  - {id: CVE-2026-78669, paths: *timescale_exporters, statement: *timescale_exporters_why, expired_at: 2027-03-01}
+  - {id: CVE-2026-97031, paths: *timescale_exporters, statement: *timescale_exporters_why, expired_at: 2027-03-01}
+
+secrets:
+  # Ubuntu's self-signed "snakeoil" key from the ssl-cert package in timescaledb-ha. It is the same public key in every
+  # copy of the image; postgres here does not enable TLS with it (ssl is off), and it protects nothing.
+  - id: private-key
+    paths:
+      - "/etc/ssl/private/ssl-cert-snakeoil.key"
+      - "etc/ssl/private/ssl-cert-snakeoil.key"
+    statement: "Ubuntu snakeoil key shipped in timescaledb-ha, identical in every copy of the image, not used for TLS"
+    expired_at: 2027-03-01

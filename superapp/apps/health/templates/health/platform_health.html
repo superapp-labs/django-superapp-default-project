@@ -1,0 +1,45 @@
+{% extends "admin/base_site.html" %}
+{% load i18n unfold %}
+{% comment %}
+Platform health (views.py): the verdict, then one row per check, problems first, each with what it found, the fix,
+where to do it and how long it took; checks not in use here folded away at the end. Styled with unfold's own card
+and label components; no script. "Check again" reloads the page.
+{% endcomment %}
+
+{% block bodyclass %}{{ block.super }} platform-health{% endblock %}
+
+{% block content %}
+    <div class="flex flex-col gap-4" id="platform-health" data-status="{{ report.status }}">
+        {% component "unfold/components/card.html" %}
+            <div class="flex flex-col gap-3 items-start lg:flex-row lg:items-center">
+                {% component "unfold/helpers/label.html" with type=verdict.label text=report.status %}{% endcomponent %}
+                <div class="flex flex-col grow">
+                    <p class="font-semibold text-font-important-light dark:text-font-important-dark">{{ verdict.title }}</p>
+                    <p class="text-sm">{{ verdict.text }} {% blocktranslate with when=checked_at|time:"H:i:s" ms=report.milliseconds %}Checked at {{ when }} in {{ ms }} ms.{% endblocktranslate %}</p>
+                </div>
+                {% component "unfold/components/button.html" with href=request.path variant="default" %}
+                    {% translate "Check again" %}
+                {% endcomponent %}
+            </div>
+        {% endcomponent %}
+
+        <div class="border border-base-200 rounded-default shadow-xs dark:border-base-800">
+            {% for row in rows %}
+                {% include "health/_check_row.html" %}
+            {% empty %}
+                <p class="p-4 text-sm">{% translate "No health checks are registered." %}</p>
+            {% endfor %}
+        </div>
+
+        {% if skipped %}
+            <details class="border border-base-200 rounded-default dark:border-base-800" data-skipped="{{ skipped|length }}">
+                <summary class="cursor-pointer p-4 text-sm">
+                    {% blocktranslate count count=skipped|length %}{{ count }} check is not in use here{% plural %}{{ count }} checks are not in use here{% endblocktranslate %}
+                </summary>
+                {% for row in skipped %}
+                    {% include "health/_check_row.html" with first=False %}
+                {% endfor %}
+            </details>
+        {% endif %}
+    </div>
+{% endblock %}

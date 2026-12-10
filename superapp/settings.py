@@ -9,12 +9,15 @@ https://docs.djangoproject.com/en/5.0/topics/settings/
 For the full list of settings and their values, see
 https://docs.djangoproject.com/en/5.0/ref/settings/
 """
+
 import os
 from os import environ
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import dj_database_url
 from django.core.management.utils import get_random_secret_key
+from django.utils.csp import CSP
 from django.utils.translation import gettext_lazy as _
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
@@ -24,22 +27,37 @@ ROOT_DIR = Path(__file__).resolve().parent.parent.parent
 
 SECRET_KEY = environ.get("SECRET_KEY", get_random_secret_key())
 
-DEBUG = environ.get("DEBUG", 'false') == 'true'
+DEBUG = environ.get("DEBUG", "false") == "true"
 
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
+
+# Project name in the admin header and browser title. admin-portal reads it when it builds UNFOLD, so projects
+# name their admin here (or in .env) instead of editing the component's settings.py.
+SUPERAPP_SITE_NAME = environ.get("SUPERAPP_SITE_NAME", "") or _("SuperApp")
 
 # Quick-start development settings - unsuitable for production
 # See https://docs.djangoproject.com/en/5.0/howto/deployment/checklist/
 
-ALLOWED_HOSTS = environ.get("ALLOWED_HOSTS", "").split(",") + ['localhost', '127.0.0.1']
+ALLOWED_HOSTS = environ.get("ALLOWED_HOSTS", "").split(",") + ["localhost", "127.0.0.1"]
 ALLOWED_HOSTS = [host for host in ALLOWED_HOSTS if host.strip()]
 if DEBUG:
-    ALLOWED_HOSTS = ['*']
+    ALLOWED_HOSTS = ["*"]
 
-CSRF_TRUSTED_ORIGINS = environ.get(
-    "CSRF_TRUSTED_ORIGINS", ""
-).split(",") + ['http://localhost:8080', 'http://localhost:3000']
+CSRF_TRUSTED_ORIGINS = environ.get("CSRF_TRUSTED_ORIGINS", "").split(",") + [
+    "http://localhost:8080",
+    "http://localhost:3000",
+]
 CSRF_TRUSTED_ORIGINS = [host for host in CSRF_TRUSTED_ORIGINS if host.strip()]
+
+######################################################################
+# Reverse proxy
+######################################################################
+# Behind a proxy or tunnel that terminates TLS (Cloudflare Tunnel, nginx, Caddy), trust its X-Forwarded-Proto and
+# X-Forwarded-Host so request.is_secure() and absolute URLs show the public https address. Enable it only when the
+# proxy sets these headers itself and web cannot be reached around it.
+if environ.get("TRUST_PROXY_HEADERS", "false") == "true":
+    SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
+    USE_X_FORWARDED_HOST = True
 
 ######################################################################
 # Apps
@@ -61,6 +79,7 @@ INSTALLED_APPS = [
 ######################################################################
 MIDDLEWARE = [
     "django.middleware.security.SecurityMiddleware",
+    "django.middleware.csp.ContentSecurityPolicyMiddleware",
     "whitenoise.middleware.WhiteNoiseMiddleware",
     "debug_toolbar.middleware.DebugToolbarMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
@@ -77,72 +96,74 @@ MIDDLEWARE = [
 ######################################################################
 SESSION_ENGINE = "django.contrib.sessions.backends.signed_cookies"
 
-ROOT_URLCONF = 'superapp.urls'
+ROOT_URLCONF = "superapp.urls"
 
 TEMPLATES = [
     {
-        'BACKEND': 'django.template.backends.django.DjangoTemplates',
-        'DIRS': [BASE_DIR / 'superapp' / 'templates']
-        ,
-        'APP_DIRS': True,
-        'OPTIONS': {
-            'context_processors': [
-                'django.template.context_processors.debug',
-                'django.template.context_processors.request',
-                'django.contrib.auth.context_processors.auth',
-                'django.contrib.messages.context_processors.messages',
+        "BACKEND": "django.template.backends.django.DjangoTemplates",
+        "DIRS": [BASE_DIR / "superapp" / "templates"],
+        "APP_DIRS": True,
+        "OPTIONS": {
+            "context_processors": [
+                "django.template.context_processors.debug",
+                "django.template.context_processors.request",
+                "django.contrib.auth.context_processors.auth",
+                "django.contrib.messages.context_processors.messages",
+                "django.template.context_processors.csp",
             ],
         },
     },
 ]
 
-WSGI_APPLICATION = 'superapp.wsgi.application'
+WSGI_APPLICATION = "superapp.wsgi.application"
 
 # Database
 # https://docs.djangoproject.com/en/5.0/ref/settings/#databases
-DATABASES = {
-    "default": dj_database_url.config(default=os.environ.get('DATABASE_URL'))
-} if os.environ.get('DATABASE_URL', '') != '' else {
-    "default": {
-        "ENGINE": "django.db.backends.sqlite3",
-        "NAME": BASE_DIR / "db.sqlite3",
+DATABASES = (
+    {"default": dj_database_url.config(default=os.environ.get("DATABASE_URL"))}
+    if os.environ.get("DATABASE_URL", "") != ""
+    else {
+        "default": {
+            "ENGINE": "django.db.backends.sqlite3",
+            "NAME": BASE_DIR / "db.sqlite3",
+        }
     }
-}
+)
 
 ######################################################################
 # Caches
 ######################################################################
-CACHES = {
-    'default': {
-        "BACKEND": "django.core.cache.backends.redis.RedisCache",
-        "LOCATION": os.environ.get('REDIS_BROKER_URL'),
+CACHES = (
+    {
+        "default": {
+            "BACKEND": "django.core.cache.backends.redis.RedisCache",
+            "LOCATION": os.environ.get("REDIS_BROKER_URL"),
+        }
     }
-} if os.environ.get('REDIS_BROKER_URL', '') != '' else {
-    'default': {
-        'BACKEND': 'django.core.cache.backends.db.DatabaseCache',
-        'LOCATION': 'cache_table',
+    if os.environ.get("REDIS_BROKER_URL", "") != ""
+    else {
+        "default": {
+            "BACKEND": "django.core.cache.backends.db.DatabaseCache",
+            "LOCATION": "cache_table",
+        }
     }
-}
+)
 
 # Always log to console
 LOGGING = {
-    'version': 1,
-    'disable_existing_loggers': False,
-    'filters': {
-        'require_debug_false': {
-            '()': 'django.utils.log.RequireDebugFalse'
-        }
+    "version": 1,
+    "disable_existing_loggers": False,
+    "filters": {"require_debug_false": {"()": "django.utils.log.RequireDebugFalse"}},
+    "formatters": {
+        "verbose": {"format": "[contactor] %(levelname)s %(asctime)s %(message)s"},
+        "detailed": {"format": "%(asctime)s [%(levelname)s] %(name)s: %(message)s"},
     },
-    'formatters': {
-        'verbose': {
-            'format': '[contactor] %(levelname)s %(asctime)s %(message)s'
-        },
-    },
-    'handlers': {
+    "handlers": {
         # Send all messages to console
-        'console': {
-            'level': 'DEBUG',
-            'class': 'logging.StreamHandler',
+        "console": {
+            "level": "DEBUG",
+            "class": "logging.StreamHandler",
+            "formatter": "detailed",
         },
         # Send info messages to syslog
         # 'syslog': {
@@ -153,20 +174,23 @@ LOGGING = {
         #     'formatter': 'verbose',
         # },
         # Warning messages are sent to admin emails
-        'mail_admins': {
-            'level': 'WARNING',
-            'filters': ['require_debug_false'],
-            'class': 'django.utils.log.AdminEmailHandler',
+        "mail_admins": {
+            "level": "WARNING",
+            "filters": ["require_debug_false"],
+            "class": "django.utils.log.AdminEmailHandler",
         },
     },
-    'loggers': {
+    "loggers": {
         # This is the "catch all" logger
-        '': {
-            'handlers': ['console', 'mail_admins', ],
-            'level': 'DEBUG',
-            'propagate': False,
+        "": {
+            "handlers": [
+                "console",
+                "mail_admins",
+            ],
+            "level": "DEBUG",
+            "propagate": False,
         },
-    }
+    },
 }
 
 ######################################################################
@@ -177,7 +201,6 @@ LANGUAGE_CODE = "en"
 TIME_ZONE = "Europe/Berlin"
 
 USE_I18N = True
-USE_L10N = True
 USE_TZ = True
 
 LANGUAGES = (
@@ -185,8 +208,8 @@ LANGUAGES = (
     ("ro", _("Română")),
     ("de", _("German")),
 )
-LOCALE_PATHS = [os.path.join(BASE_DIR, 'locale')]
-LANGUAGE_COOKIE_NAME = 'django_language'
+LOCALE_PATHS = [os.path.join(BASE_DIR, "locale")]
+LANGUAGE_COOKIE_NAME = "django_language"
 
 ######################################################################
 # Static
@@ -215,18 +238,70 @@ X_FRAME_OPTIONS = "SAMEORIGIN"
 # STORAGE
 ######################################################################
 
-if environ.get("AWS_ACCESS_KEY_ID"):
-    AWS_ACCESS_KEY_ID = environ.get("AWS_ACCESS_KEY_ID")
-    AWS_SECRET_ACCESS_KEY = environ.get("AWS_SECRET_ACCESS_KEY")
-    AWS_STORAGE_BUCKET_NAME = environ.get("AWS_STORAGE_BUCKET_NAME")
-    AWS_ENDPOINT_URL = environ.get("AWS_ENDPOINT_URL")
-    AWS_S3_SIGNATURE_VERSION = environ.get("AWS_S3_SIGNATURE_VERSION")
-    AWS_S3_ADDRESSING_STYLE = environ.get("AWS_S3_ADDRESSING_STYLE")
-    AWS_S3_CUSTOM_DOMAIN = environ.get("AWS_S3_CUSTOM_DOMAIN")
+# One settings dict per bucket. Media and static use S3_PUBLIC; apps build their own storages from the
+# others (e.g. a backups storage from S3_BACKUPS, private uploads from S3_PRIVATE).
+
+# Public assets bucket: media and static files. The legacy AWS_* variables still work when S3_PUBLIC_* is unset.
+S3_PUBLIC = {
+    "access_key": environ.get("S3_PUBLIC_ACCESS_KEY", "") or environ.get("AWS_ACCESS_KEY_ID", ""),
+    "secret_key": environ.get("S3_PUBLIC_SECRET_KEY", "") or environ.get("AWS_SECRET_ACCESS_KEY", ""),
+    "bucket_name": environ.get("S3_PUBLIC_BUCKET_NAME", "") or environ.get("AWS_STORAGE_BUCKET_NAME", ""),
+    "endpoint_url": environ.get("S3_PUBLIC_ENDPOINT_URL", "") or environ.get("AWS_ENDPOINT_URL", ""),
+    "signature_version": environ.get("S3_PUBLIC_SIGNATURE_VERSION", "")
+    or environ.get("AWS_S3_SIGNATURE_VERSION", "s3v4"),
+    "addressing_style": environ.get("S3_PUBLIC_ADDRESSING_STYLE", "") or environ.get("AWS_S3_ADDRESSING_STYLE", "path"),
+    "custom_domain": environ.get("S3_PUBLIC_CUSTOM_DOMAIN", "") or environ.get("AWS_S3_CUSTOM_DOMAIN", ""),
+}
+
+# Backups bucket (private, database backups)
+S3_BACKUPS = {
+    "access_key": environ.get("S3_BACKUPS_ACCESS_KEY", ""),
+    "secret_key": environ.get("S3_BACKUPS_SECRET_KEY", ""),
+    "bucket_name": environ.get("S3_BACKUPS_BUCKET_NAME", ""),
+    "endpoint_url": environ.get("S3_BACKUPS_ENDPOINT_URL", ""),
+    "signature_version": environ.get("S3_BACKUPS_SIGNATURE_VERSION", "s3v4"),
+    "addressing_style": environ.get("S3_BACKUPS_ADDRESSING_STYLE", "path"),
+    "custom_domain": environ.get("S3_BACKUPS_CUSTOM_DOMAIN", ""),
+}
+
+# Private bucket (files that must not be public, served through signed URLs)
+S3_PRIVATE = {
+    "access_key": environ.get("S3_PRIVATE_ACCESS_KEY", ""),
+    "secret_key": environ.get("S3_PRIVATE_SECRET_KEY", ""),
+    "bucket_name": environ.get("S3_PRIVATE_BUCKET_NAME", ""),
+    "endpoint_url": environ.get("S3_PRIVATE_ENDPOINT_URL", ""),
+    "signature_version": environ.get("S3_PRIVATE_SIGNATURE_VERSION", "s3v4"),
+    "addressing_style": environ.get("S3_PRIVATE_ADDRESSING_STYLE", "path"),
+    "custom_domain": environ.get("S3_PRIVATE_CUSTOM_DOMAIN", ""),
+}
+
+# Media uploads are public-read with plain URLs like static files. Set S3_MEDIA_SIGNED_URLS=true to store them
+# private and hand out signed, expiring URLs instead.
+S3_MEDIA_SIGNED_URLS = environ.get("S3_MEDIA_SIGNED_URLS", "false") == "true"
+
+if S3_PUBLIC["access_key"]:
+    # Global AWS_* settings: django-storages reads them for every S3Storage, including ones that other
+    # packages create without the STORAGES options (debug_toolbar's static storage), so these must be unsigned too.
+    AWS_ACCESS_KEY_ID = S3_PUBLIC["access_key"]
+    AWS_SECRET_ACCESS_KEY = S3_PUBLIC["secret_key"]
+    AWS_STORAGE_BUCKET_NAME = S3_PUBLIC["bucket_name"]
+    AWS_S3_ENDPOINT_URL = S3_PUBLIC["endpoint_url"]
+    AWS_S3_SIGNATURE_VERSION = S3_PUBLIC["signature_version"]
+    AWS_S3_ADDRESSING_STYLE = S3_PUBLIC["addressing_style"]
+    AWS_S3_CUSTOM_DOMAIN = S3_PUBLIC["custom_domain"] or None
+    AWS_QUERYSTRING_AUTH = False
+    AWS_DEFAULT_ACL = "public-read"
+
     STORAGES = {
         "default": {
             "BACKEND": "storages.backends.s3.S3Storage",
             "OPTIONS": {
+                "default_acl": "private" if S3_MEDIA_SIGNED_URLS else "public-read",
+                "querystring_auth": S3_MEDIA_SIGNED_URLS,
+                # Cacheable, but a replaced upload shows within an hour.
+                "object_parameters": {
+                    "CacheControl": f"{'private' if S3_MEDIA_SIGNED_URLS else 'public'}, max-age=3600",
+                },
             },
         },
         "staticfiles": {
@@ -234,8 +309,14 @@ if environ.get("AWS_ACCESS_KEY_ID"):
             "OPTIONS": {
                 "querystring_auth": False,
                 "default_acl": "public-read",
+                # Without Cache-Control the object storage serves every asset uncached, so each admin page
+                # downloads its JS/CSS again. One day plus ETag revalidation still picks up a deploy within a day.
+                # Never run `collectstatic --clear`: static and media share the bucket root, so it deletes media.
+                "object_parameters": {"CacheControl": "public, max-age=86400"},
             },
-        } if not DEBUG else {
+        }
+        if not DEBUG
+        else {
             "BACKEND": "whitenoise.storage.CompressedStaticFilesStorage",
             "OPTIONS": {},
         },
@@ -252,12 +333,47 @@ else:
         },
     }
 ######################################################################
+# Content Security Policy (Django's, enforced)
+# Scripts only from the site or with the request's nonce ({{ csp_nonce }}): no inline scripts or handlers without
+# it, no eval (the admin runs Alpine's CSP build). Inline styles stay allowed (unfold writes style=""). No other
+# host: every page loads its files from the project's own static files (third-party ones vendored into an app's
+# static folder, vendor.json), so the project runs without internet access; manage.py check reports a template that
+# loads from another host (admin_portal.E003). Static and media files on the S3_PUBLIC bucket (production: the same
+# static files, collected there) are allowed from its address.
+######################################################################
+PUBLIC_ASSETS = []  # the S3_PUBLIC bucket's address, just the bucket (another bucket on the same host is no source)
+if S3_PUBLIC["access_key"]:
+    _endpoint = urlsplit(S3_PUBLIC["endpoint_url"] or "https://s3.amazonaws.com")
+    if S3_PUBLIC["custom_domain"]:
+        PUBLIC_ASSETS = [f"https://{S3_PUBLIC['custom_domain']}"]
+    elif S3_PUBLIC["addressing_style"] == "virtual":
+        PUBLIC_ASSETS = [f"{_endpoint.scheme}://{S3_PUBLIC['bucket_name']}.{_endpoint.netloc}"]
+    else:
+        PUBLIC_ASSETS = [f"{_endpoint.scheme}://{_endpoint.netloc}/{S3_PUBLIC['bucket_name']}/"]
+SECURE_CSP = {
+    "default-src": [CSP.SELF],
+    "script-src": [CSP.SELF, CSP.NONCE, *PUBLIC_ASSETS],
+    "style-src": [CSP.SELF, CSP.UNSAFE_INLINE, *PUBLIC_ASSETS],
+    "img-src": [CSP.SELF, "data:", *PUBLIC_ASSETS],
+    "font-src": [CSP.SELF, "data:", *PUBLIC_ASSETS],
+    "connect-src": [CSP.SELF],
+    "worker-src": [CSP.SELF],
+    "form-action": [CSP.SELF],
+    "frame-ancestors": [CSP.SELF],
+    "base-uri": [CSP.NONE],
+    "object-src": [CSP.NONE],
+}
+
+######################################################################
 # SUPERAPP dynamic settings and urls
 ######################################################################
-from django_superapp.settings import extend_superapp_settings
-from . import apps as superapp_apps
+from django_superapp.settings import extend_superapp_settings  # noqa: E402
 
-extend_superapp_settings(
-    main_settings=globals(),
-    superapp_apps=superapp_apps
-)
+from . import apps as superapp_apps  # noqa: E402
+
+extend_superapp_settings(main_settings=globals(), superapp_apps=superapp_apps)
+
+# DebugToolbarMiddleware needs the app installed (django-debug-toolbar 6+ imports its models). admin-portal installs
+# it; add it here only when no app did, since a second entry is a duplicate-label error.
+if "debug_toolbar" not in INSTALLED_APPS:
+    INSTALLED_APPS += ["debug_toolbar"]

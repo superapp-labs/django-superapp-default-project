@@ -1,0 +1,20 @@
+{% load i18n unfold %}
+<div class="flex flex-col gap-2 p-4 {% if not forloop.first or first is False %}border-t border-base-200 dark:border-base-800{% endif %} lg:flex-row lg:items-start" data-check="{{ row.outcome.check.name }}" data-check-status="{{ row.outcome.finding.status }}">
+    <div class="flex flex-col grow gap-1">
+        <p class="font-semibold text-font-important-light dark:text-font-important-dark">
+            {{ row.outcome.check.title }}
+            {% if row.outcome.check.critical %}<span class="font-normal text-sm">· {% translate "essential" %}</span>{% endif %}
+        </p>
+        <p class="text-sm">{{ row.outcome.finding.message }}</p>
+        {% if row.outcome.finding.fix %}
+            <p class="text-sm"><span class="font-semibold">{% translate "Fix" %}:</span> {{ row.outcome.finding.fix }}</p>
+        {% endif %}
+        {% if row.outcome.finding.link %}
+            <p class="text-sm"><a class="text-primary-600 dark:text-primary-500" href="{{ row.outcome.finding.link }}">{{ row.outcome.finding.link_text|default:row.outcome.finding.link }}</a></p>
+        {% endif %}
+    </div>
+    <div class="flex flex-row gap-2 items-center">
+        <span class="text-xs tabular-nums" data-check-ms="{{ row.outcome.milliseconds }}">{% blocktranslate with ms=row.outcome.milliseconds %}{{ ms }} ms{% endblocktranslate %}</span>
+        {% component "unfold/helpers/label.html" with type=row.label text=row.outcome.finding.status %}{% endcomponent %}
+    </div>
+</div>
