@@ -2,7 +2,8 @@
 
 This is a Django project built on django-superapp. The project itself is a thin shell: every feature lives in an app
 under `superapp/apps/<app>/`, and each app plugs itself into the project's settings and URLs. Shared apps (admin
-portal, authentication, tasks, backups, …) are copies of component repos, kept up to date with `django_superapp update`.
+portal, which brings email with it; authentication, tasks, backups, …) are copies of component repos, kept up to date
+with `django_superapp update`.
 
 ## Running things
 
@@ -60,6 +61,7 @@ itself through hooks in its own files; the project's `superapp/settings.py` and 
 | register the app and its settings | `settings.py`: `def extend_superapp_settings(main_settings): main_settings["INSTALLED_APPS"] += ["superapp.apps.<app>"]` |
 | add URLs | `urls.py`: `extend_superapp_urlpatterns(main_urlpatterns)` for site URLs, `extend_superapp_admin_urlpatterns(main_admin_urlpatterns)` for admin pages |
 | store something | A model in `models/<model_name>.py`, exported from `models/__init__.py` |
+| store a file | A `FileField` on the default storage: the file is private and its `url()` a signed link that expires after an hour (on S3 and on local disk alike; never build a link from `MEDIA_URL`), so show it only to users who may see the record |
 | show it in the admin | `admin/<model_name>.py`: `@admin.register(Model, site=superapp_admin_site)` on a `SuperAppModelAdmin` subclass; `autocomplete_fields` for relations; credential fields in `secret_fields` |
 | add a sidebar entry | `UNFOLD["SIDEBAR"]["navigation"]` in the app's `settings.py`, each item with a `permission` callable |
 | add a custom admin page | A `{"path", "view", "name"}` entry in `extend_superapp_admin_urlpatterns`; it renders inside the admin with the sidebar |

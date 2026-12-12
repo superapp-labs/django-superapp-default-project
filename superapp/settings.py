@@ -181,15 +181,23 @@ LOGGING = {
         },
     },
     "loggers": {
-        # This is the "catch all" logger
+        # This is the "catch all" logger. INFO and up unless DEBUG: libraries log tokens, headers and signed URLs at
+        # DEBUG. LOG_LEVEL in .env overrides it (DEBUG on a server while looking into something).
         "": {
             "handlers": [
                 "console",
                 "mail_admins",
             ],
-            "level": "DEBUG",
+            "level": environ.get("LOG_LEVEL") or ("DEBUG" if DEBUG else "INFO"),
             "propagate": False,
         },
+        # At DEBUG these log every signed URL's signing details (canonical request, string to sign, signature) and the
+        # URLs they request: enough to rebuild a working link to a private file. Warnings and up only, through the
+        # catch-all logger's handlers.
+        "boto3": {"level": "WARNING"},
+        "botocore": {"level": "WARNING"},
+        "s3transfer": {"level": "WARNING"},
+        "urllib3": {"level": "WARNING"},
     },
 }
 
@@ -238,15 +246,29 @@ X_FRAME_OPTIONS = "SAMEORIGIN"
 # STORAGE
 ######################################################################
 
-# One settings dict per bucket. Media and static use S3_PUBLIC; apps build their own storages from the
-# others (e.g. a backups storage from S3_BACKUPS, private uploads from S3_PRIVATE).
+# Static files are public; every other stored file is private, served through signed URLs that expire after an hour
+# (SIGNED_URL_MAX_AGE).
+# - Static files (STORAGES["staticfiles"]): the S3_PUBLIC bucket under static/, public-read with plain URLs (on
+#   S3_PUBLIC_CUSTOM_DOMAIN when set). In DEBUG, and without S3_PUBLIC, whitenoise serves them from STATIC_ROOT.
+# - Media, the uploads (STORAGES["default"]): private with signed URLs, in the S3_PRIVATE bucket when it is set, else in
+#   S3_PUBLIC. There each object is private through its ACL: a bucket policy that makes the whole bucket public makes
+#   media public too, so prefer S3_PRIVATE. S3_MEDIA_PUBLIC=true opts out: media public-read with plain URLs in
+#   S3_PUBLIC, like static files. Without S3, uploads go to MEDIA_ROOT behind the same kind of signed links
+#   (superapp/media.py).
+# - The global AWS_* settings are media's: django-storages reads them for every option a storage isn't given, so an
+#   S3Storage another package creates stores where and how media does.
+# One settings dict per bucket, named as S3Storage's options: apps build their own storages from them (e.g. a backups
+# storage from S3_BACKUPS). region_name, optional, is the bucket's region where signed URLs need it (AWS outside
+# us-east-1 without an endpoint URL).
 
-# Public assets bucket: media and static files. The legacy AWS_* variables still work when S3_PUBLIC_* is unset.
+# Public bucket: static files, and private media without S3_PRIVATE. The legacy AWS_* variables still work when
+# S3_PUBLIC_* is unset.
 S3_PUBLIC = {
     "access_key": environ.get("S3_PUBLIC_ACCESS_KEY", "") or environ.get("AWS_ACCESS_KEY_ID", ""),
     "secret_key": environ.get("S3_PUBLIC_SECRET_KEY", "") or environ.get("AWS_SECRET_ACCESS_KEY", ""),
     "bucket_name": environ.get("S3_PUBLIC_BUCKET_NAME", "") or environ.get("AWS_STORAGE_BUCKET_NAME", ""),
     "endpoint_url": environ.get("S3_PUBLIC_ENDPOINT_URL", "") or environ.get("AWS_ENDPOINT_URL", ""),
+    "region_name": environ.get("S3_PUBLIC_REGION_NAME") or None,
     "signature_version": environ.get("S3_PUBLIC_SIGNATURE_VERSION", "")
     or environ.get("AWS_S3_SIGNATURE_VERSION", "s3v4"),
     "addressing_style": environ.get("S3_PUBLIC_ADDRESSING_STYLE", "") or environ.get("AWS_S3_ADDRESSING_STYLE", "path"),
@@ -259,103 +281,138 @@ S3_BACKUPS = {
     "secret_key": environ.get("S3_BACKUPS_SECRET_KEY", ""),
     "bucket_name": environ.get("S3_BACKUPS_BUCKET_NAME", ""),
     "endpoint_url": environ.get("S3_BACKUPS_ENDPOINT_URL", ""),
+    "region_name": environ.get("S3_BACKUPS_REGION_NAME") or None,
     "signature_version": environ.get("S3_BACKUPS_SIGNATURE_VERSION", "s3v4"),
     "addressing_style": environ.get("S3_BACKUPS_ADDRESSING_STYLE", "path"),
     "custom_domain": environ.get("S3_BACKUPS_CUSTOM_DOMAIN", ""),
 }
 
-# Private bucket (files that must not be public, served through signed URLs)
+# Private bucket: media and other files that must not be public, served through signed URLs
 S3_PRIVATE = {
     "access_key": environ.get("S3_PRIVATE_ACCESS_KEY", ""),
     "secret_key": environ.get("S3_PRIVATE_SECRET_KEY", ""),
     "bucket_name": environ.get("S3_PRIVATE_BUCKET_NAME", ""),
     "endpoint_url": environ.get("S3_PRIVATE_ENDPOINT_URL", ""),
+    "region_name": environ.get("S3_PRIVATE_REGION_NAME") or None,
     "signature_version": environ.get("S3_PRIVATE_SIGNATURE_VERSION", "s3v4"),
     "addressing_style": environ.get("S3_PRIVATE_ADDRESSING_STYLE", "path"),
     "custom_domain": environ.get("S3_PRIVATE_CUSTOM_DOMAIN", ""),
 }
 
-# Media uploads are public-read with plain URLs like static files. Set S3_MEDIA_SIGNED_URLS=true to store them
-# private and hand out signed, expiring URLs instead.
-S3_MEDIA_SIGNED_URLS = environ.get("S3_MEDIA_SIGNED_URLS", "false") == "true"
+# true: media public-read with plain URLs in S3_PUBLIC, like static files, instead of private with signed URLs.
+S3_MEDIA_PUBLIC = environ.get("S3_MEDIA_PUBLIC", "false") == "true"
 
-if S3_PUBLIC["access_key"]:
-    # Global AWS_* settings: django-storages reads them for every S3Storage, including ones that other
-    # packages create without the STORAGES options (debug_toolbar's static storage), so these must be unsigned too.
-    AWS_ACCESS_KEY_ID = S3_PUBLIC["access_key"]
-    AWS_SECRET_ACCESS_KEY = S3_PUBLIC["secret_key"]
-    AWS_STORAGE_BUCKET_NAME = S3_PUBLIC["bucket_name"]
-    AWS_S3_ENDPOINT_URL = S3_PUBLIC["endpoint_url"]
-    AWS_S3_SIGNATURE_VERSION = S3_PUBLIC["signature_version"]
-    AWS_S3_ADDRESSING_STYLE = S3_PUBLIC["addressing_style"]
-    AWS_S3_CUSTOM_DOMAIN = S3_PUBLIC["custom_domain"] or None
-    AWS_QUERYSTRING_AUTH = False
-    AWS_DEFAULT_ACL = "public-read"
+SIGNED_URL_MAX_AGE = 3600  # seconds a signed link to a private file works, on S3 and on local disk
 
-    STORAGES = {
-        "default": {
-            "BACKEND": "storages.backends.s3.S3Storage",
-            "OPTIONS": {
-                "default_acl": "private" if S3_MEDIA_SIGNED_URLS else "public-read",
-                "querystring_auth": S3_MEDIA_SIGNED_URLS,
-                # Cacheable, but a replaced upload shows within an hour.
-                "object_parameters": {
-                    "CacheControl": f"{'private' if S3_MEDIA_SIGNED_URLS else 'public'}, max-age=3600",
-                },
-            },
-        },
-        "staticfiles": {
-            "BACKEND": "storages.backends.s3.S3Storage",
-            "OPTIONS": {
-                "querystring_auth": False,
-                "default_acl": "public-read",
-                # Without Cache-Control the object storage serves every asset uncached, so each admin page
-                # downloads its JS/CSS again. One day plus ETag revalidation still picks up a deploy within a day.
-                # Never run `collectstatic --clear`: static and media share the bucket root, so it deletes media.
-                "object_parameters": {"CacheControl": "public, max-age=86400"},
-            },
-        }
-        if not DEBUG
-        else {
-            "BACKEND": "whitenoise.storage.CompressedStaticFilesStorage",
-            "OPTIONS": {},
+
+def s3_storage(bucket, *, public, **options):
+    """An S3Storage on one of the buckets above: public-read with plain URLs (on its custom domain when set), or private
+    with signed URLs that expire after an hour (on its endpoint: a custom domain can't sign them). A private file in
+    S3_PUBLIC says so in its ACL; one in another bucket sends none: a private bucket needs none, and a bucket with ACLs
+    disabled rejects one."""
+    return {
+        "BACKEND": "storages.backends.s3.S3Storage",
+        "OPTIONS": {
+            **bucket,
+            "endpoint_url": bucket["endpoint_url"] or None,
+            "custom_domain": (bucket["custom_domain"] or None) if public else None,
+            "default_acl": "public-read" if public else ("private" if bucket is S3_PUBLIC else None),
+            "querystring_auth": not public,
+            "querystring_expire": SIGNED_URL_MAX_AGE,
+            **options,
         },
     }
+
+
+if S3_MEDIA_PUBLIC and S3_PUBLIC["access_key"]:
+    media_bucket = S3_PUBLIC
+elif S3_PRIVATE["access_key"]:
+    media_bucket = S3_PRIVATE
+elif S3_PUBLIC["access_key"]:
+    media_bucket = S3_PUBLIC
 else:
-    STORAGES = {
-        "default": {
-            "BACKEND": "whitenoise.storage.CompressedStaticFilesStorage",
-            "OPTIONS": {},
-        },
-        "staticfiles": {
-            "BACKEND": "whitenoise.storage.CompressedStaticFilesStorage",
-            "OPTIONS": {},
-        },
-    }
+    media_bucket = None
+media_public = S3_MEDIA_PUBLIC and media_bucket is S3_PUBLIC
+
+STORAGES = {
+    "default": (
+        s3_storage(
+            media_bucket,
+            public=media_public,
+            # Cacheable, but a replaced upload shows within an hour; only by the browser when private.
+            object_parameters={"CacheControl": f"{'public' if media_public else 'private'}, max-age=3600"},
+        )
+        if media_bucket
+        else {"BACKEND": "superapp.media.SignedFileSystemStorage"}
+    ),
+    "staticfiles": (
+        s3_storage(
+            S3_PUBLIC,
+            public=True,
+            # Without Cache-Control the object storage serves every asset uncached, so each admin page downloads its
+            # JS/CSS again. One day plus ETag revalidation still picks up a deploy within a day.
+            object_parameters={"CacheControl": "public, max-age=86400"},
+            # Apart from media, at the bucket root: `collectstatic --clear` clears static files only, and only
+            # static/ is a source of scripts (SECURE_CSP).
+            location="static",
+        )
+        if S3_PUBLIC["access_key"] and not DEBUG
+        else {"BACKEND": "whitenoise.storage.CompressedStaticFilesStorage"}
+    ),
+}
+
+if media_bucket:
+    media = STORAGES["default"]["OPTIONS"]
+    AWS_ACCESS_KEY_ID = media["access_key"]
+    AWS_SECRET_ACCESS_KEY = media["secret_key"]
+    AWS_STORAGE_BUCKET_NAME = media["bucket_name"]
+    AWS_S3_ENDPOINT_URL = media["endpoint_url"]
+    AWS_S3_REGION_NAME = media["region_name"]
+    AWS_S3_SIGNATURE_VERSION = media["signature_version"]
+    AWS_S3_ADDRESSING_STYLE = media["addressing_style"]
+    AWS_S3_CUSTOM_DOMAIN = media["custom_domain"]
+    AWS_DEFAULT_ACL = media["default_acl"]
+    AWS_QUERYSTRING_AUTH = media["querystring_auth"]
+
 ######################################################################
 # Content Security Policy (Django's, enforced)
 # Scripts only from the site or with the request's nonce ({{ csp_nonce }}): no inline scripts or handlers without
 # it, no eval (the admin runs Alpine's CSP build). Inline styles stay allowed (unfold writes style=""). No other
 # host: every page loads its files from the project's own static files (third-party ones vendored into an app's
 # static folder, vendor.json), so the project runs without internet access; manage.py check reports a template that
-# loads from another host (admin_portal.E003). Static and media files on the S3_PUBLIC bucket (production: the same
-# static files, collected there) are allowed from its address.
+# loads from another host (admin_portal.E003). On S3 (production) static files come from S3_PUBLIC's static/, the
+# only other place scripts, styles and fonts load from: never from where media is, public media (S3_MEDIA_PUBLIC)
+# included, so an uploaded .js or .css can't run (give no FileField an upload_to under static/). Images also load
+# from where media is.
 ######################################################################
-PUBLIC_ASSETS = []  # the S3_PUBLIC bucket's address, just the bucket (another bucket on the same host is no source)
-if S3_PUBLIC["access_key"]:
-    _endpoint = urlsplit(S3_PUBLIC["endpoint_url"] or "https://s3.amazonaws.com")
-    if S3_PUBLIC["custom_domain"]:
-        PUBLIC_ASSETS = [f"https://{S3_PUBLIC['custom_domain']}"]
-    elif S3_PUBLIC["addressing_style"] == "virtual":
-        PUBLIC_ASSETS = [f"{_endpoint.scheme}://{S3_PUBLIC['bucket_name']}.{_endpoint.netloc}"]
-    else:
-        PUBLIC_ASSETS = [f"{_endpoint.scheme}://{_endpoint.netloc}/{S3_PUBLIC['bucket_name']}/"]
+
+
+def s3_sources(storage):
+    """Where a storage from s3_storage serves its files, as CSP sources: its custom domain or just its bucket on its
+    endpoint (AWS's for its region without one; another bucket on the same host is no source), then its location.
+    Empty for a storage on local disk."""
+    if storage["BACKEND"] != "storages.backends.s3.S3Storage":
+        return []
+    options = storage["OPTIONS"]
+    location = f"{options['location']}/" if options.get("location") else ""
+    if options["custom_domain"]:
+        return [f"https://{options['custom_domain']}/{location}"]
+    region = options["region_name"]
+    aws = f"https://s3.{region}.amazonaws.com" if region not in (None, "us-east-1") else "https://s3.amazonaws.com"
+    endpoint = urlsplit(options["endpoint_url"] or aws)
+    if options["addressing_style"] == "virtual":
+        return [f"{endpoint.scheme}://{options['bucket_name']}.{endpoint.netloc}/{location}"]
+    return [f"{endpoint.scheme}://{endpoint.netloc}/{options['bucket_name']}/{location}"]
+
+
+STATIC_ASSETS = s3_sources(STORAGES["staticfiles"])
+MEDIA_ASSETS = s3_sources(STORAGES["default"])
 SECURE_CSP = {
     "default-src": [CSP.SELF],
-    "script-src": [CSP.SELF, CSP.NONCE, *PUBLIC_ASSETS],
-    "style-src": [CSP.SELF, CSP.UNSAFE_INLINE, *PUBLIC_ASSETS],
-    "img-src": [CSP.SELF, "data:", *PUBLIC_ASSETS],
-    "font-src": [CSP.SELF, "data:", *PUBLIC_ASSETS],
+    "script-src": [CSP.SELF, CSP.NONCE, *STATIC_ASSETS],
+    "style-src": [CSP.SELF, CSP.UNSAFE_INLINE, *STATIC_ASSETS],
+    "img-src": [CSP.SELF, "data:", *STATIC_ASSETS, *MEDIA_ASSETS],
+    "font-src": [CSP.SELF, "data:", *STATIC_ASSETS],
     "connect-src": [CSP.SELF],
     "worker-src": [CSP.SELF],
     "form-action": [CSP.SELF],
